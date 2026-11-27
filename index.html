@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>Horas de Estudo</title>
+<style>
+  :root{
+    --bg:#0f172a; --card:#1e293b; --card2:#273449; --text:#f1f5f9; --muted:#94a3b8;
+    --accent:#38bdf8; --ok:#34d399; --warn:#fbbf24; --danger:#f87171;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{padding:env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 24px);
+    max-width:520px;margin:0 auto}
+  h1{font-size:18px;font-weight:600;margin:20px 0 4px;color:var(--muted)}
+  .card{background:var(--card);border-radius:20px;padding:20px;margin-top:14px}
+  .time{font-size:56px;font-weight:700;text-align:center;letter-spacing:1px;
+    font-variant-numeric:tabular-nums;margin:6px 0 14px}
+  .time.running{color:var(--accent)}
+  input[type=text]{width:100%;background:var(--card2);border:0;border-radius:12px;
+    color:var(--text);font-size:16px;padding:14px;outline:none}
+  input::placeholder{color:var(--muted)}
+  .row{display:flex;gap:10px;margin-top:12px}
+  button{flex:1;border:0;border-radius:14px;padding:16px;font-size:16px;font-weight:600;
+    color:#0f172a;background:var(--accent);cursor:pointer}
+  button:active{transform:scale(.97)}
+  button.sec{background:var(--card2);color:var(--text)}
+  button.ok{background:var(--ok)}
+  button.warn{background:var(--warn)}
+  button:disabled{opacity:.35}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .stat{background:var(--card);border-radius:16px;padding:14px 10px;text-align:center}
+  .stat b{display:block;font-size:18px;margin-top:4px}
+  .stat span{font-size:12px;color:var(--muted)}
+  .chart{display:flex;align-items:flex-end;gap:8px;height:110px;margin-top:6px}
+  .bar{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
+  .bar i{width:100%;background:var(--accent);border-radius:6px 6px 0 0;min-height:2px;opacity:.85}
+  .bar.today i{background:var(--ok);opacity:1}
+  .bar small{font-size:11px;color:var(--muted);margin-top:6px}
+  h2{font-size:15px;margin:0 0 4px;color:var(--muted);font-weight:600}
+  .item{display:flex;align-items:center;justify-content:space-between;padding:12px 0;
+    border-bottom:1px solid var(--card2)}
+  .item:last-child{border:0}
+  .item .t{font-weight:600}
+  .item .d{font-size:12px;color:var(--muted);margin-top:2px}
+  .item button{flex:none;padding:8px 12px;font-size:13px;background:transparent;color:var(--danger)}
+  .empty{color:var(--muted);text-align:center;padding:18px 0;font-size:14px}
+</style>
+</head>
+<body>
+<h1>📚 Horas de Estudo</h1>
+
+<div class="card">
+  <div class="time" id="time">00:00:00</div>
+  <input type="text" id="subject" placeholder="O que você está estudando? (ex: Cálculo)" maxlength="40">
+  <div class="row">
+    <button id="toggle">▶ Iniciar</button>
+  </div>
+  <div class="row">
+    <button class="sec" id="discard">Descartar</button>
+    <button class="ok" id="save">✔ Salvar</button>
+  </div>
+</div>
+
+<div class="stats" style="margin-top:14px">
+  <div class="stat"><span>Hoje</span><b id="sToday">0min</b></div>
+  <div class="stat"><span>7 dias</span><b id="sWeek">0min</b></div>
+  <div class="stat"><span>Total</span><b id="sTotal">0min</b></div>
+</div>
+
+<div class="card">
+  <h2>Últimos 7 dias</h2>
+  <div class="chart" id="chart"></div>
+</div>
+
+<div class="card">
+  <h2>Histórico</h2>
+  <div id="list"></div>
+</div>
+
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const KEY_S = 'estudo.sessions.v1', KEY_T = 'estudo.timer.v1';
+
+  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch(e){ return d; } };
+  const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} };
+
+  let sessions = load(KEY_S, []);
+  // timer: { running, startedAt, accumulated }
+  let timer = load(KEY_T, { running:false, startedAt:0, accumulated:0 });
+  if (timer.subject) $('subject').value = timer.subject;
+
+  const elapsed = () => timer.accumulated + (timer.running ? Date.now() - timer.startedAt : 0);
+  const pad = n => String(n).padStart(2,'0');
+  const clock = ms => { const s = Math.floor(ms/1000);
+    return pad(Math.floor(s/3600)) + ':' + pad(Math.floor(s%3600/60)) + ':' + pad(s%60); };
+  const human = ms => { const m = Math.round(ms/60000), h = Math.floor(m/60);
+    return h ? h + 'h ' + pad(m%60) + 'min' : m + 'min'; };
+  const dayKey = ts => { const d = new Date(ts); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); };
+
+  let wake = null;
+  async function setWake(on){
+    try {
+      if (on && 'wakeLock' in navigator && !wake) wake = await navigator.wakeLock.request('screen');
+      if (!on && wake) { await wake.release(); wake = null; }
+    } catch(e){ wake = null; }
+  }
+
+  function saveTimer(){ timer.subject = $('subject').value; store(KEY_T, timer); }
+
+  function renderTimer(){
+    const ms = elapsed();
+    $('time').textContent = clock(ms);
+    $('time').classList.toggle('running', timer.running);
+    $('toggle').textContent = timer.running ? '⏸ Pausar' : (ms > 0 ? '▶ Continuar' : '▶ Iniciar');
+    $('toggle').className = timer.running ? 'warn' : '';
+    $('save').disabled = ms < 1000;
+    $('discard').disabled = ms === 0;
+    document.title = timer.running ? clock(ms) + ' · Estudo' : 'Horas de Estudo';
+  }
+
+  function renderStats(){
+    const now = new Date(); now.setHours(0,0,0,0);
+    const today = dayKey(now), weekStart = now.getTime() - 6*86400000;
+    let t = 0, w = 0, all = 0;
+    const perDay = {};
+    sessions.forEach(s => {
+      all += s.duration;
+      const k = dayKey(s.start);
+      perDay[k] = (perDay[k]||0) + s.duration;
+      if (k === today) t += s.duration;
+      if (s.start >= weekStart) w += s.duration;
+    });
+    $('sToday').textContent = human(t);
+    $('sWeek').textContent = human(w);
+    $('sTotal').textContent = human(all);
+
+    const days = [], names = ['D','S','T','Q','Q','S','S'];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getTime() - i*86400000);
+      days.push({ k: dayKey(d), n: names[d.getDay()], v: perDay[dayKey(d)]||0, today: i === 0 });
+    }
+    const max = Math.max(...days.map(d => d.v), 1);
+    $('chart').innerHTML = days.map(d =>
+      '<div class="bar' + (d.today?' today':'') + '"><i style="height:' + Math.round(d.v/max*85) + '%" title="' + human(d.v) + '"></i><small>' + d.n + '</small></div>'
+    ).join('');
+  }
+
+  function renderList(){
+    if (!sessions.length) { $('list').innerHTML = '<div class="empty">Nenhuma sessão salva ainda.</div>'; return; }
+    const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    $('list').innerHTML = sessions.slice(0, 30).map(s => {
+      const d = new Date(s.start);
+      const when = d.toLocaleDateString('pt-BR', {day:'2-digit', month:'short'}) + ' · ' +
+                   d.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
+      return '<div class="item"><div><div class="t">' + esc(s.subject || 'Estudo') + ' — ' + human(s.duration) +
+             '</div><div class="d">' + when + '</div></div><button data-id="' + s.id + '">Excluir</button></div>';
+    }).join('');
+  }
+
+  $('toggle').onclick = () => {
+    if (timer.running) {
+      timer.accumulated += Date.now() - timer.startedAt;
+      timer.running = false;
+      setWake(false);
+    } else {
+      timer.startedAt = Date.now();
+      timer.running = true;
+      if (!timer.firstStart) timer.firstStart = timer.startedAt;
+      setWake(true);
+    }
+    saveTimer(); renderTimer();
+  };
+
+  $('save').onclick = () => {
+    const ms = elapsed();
+    if (ms < 1000) return;
+    sessions.unshift({
+      id: Date.now(),
+      subject: $('subject').value.trim(),
+      start: timer.firstStart || (Date.now() - ms),
+      duration: ms
+    });
+    store(KEY_S, sessions);
+    reset();
+  };
+
+  $('discard').onclick = () => {
+    if (elapsed() > 5000 && !confirm('Descartar este tempo sem salvar?')) return;
+    reset();
+  };
+
+  function reset(){
+    timer = { running:false, startedAt:0, accumulated:0 };
+    setWake(false);
+    saveTimer(); renderTimer(); renderStats(); renderList();
+  }
+
+  $('list').onclick = e => {
+    const id = e.target.dataset && e.target.dataset.id;
+    if (!id || !confirm('Excluir esta sessão?')) return;
+    sessions = sessions.filter(s => String(s.id) !== id);
+    store(KEY_S, sessions);
+    renderStats(); renderList();
+  };
+
+  $('subject').oninput = saveTimer;
+
+  setInterval(renderTimer, 250);
+  document.addEventListener('visibilitychange', () => {
+    renderTimer();
+    if (!document.hidden && timer.running) setWake(true);
+  });
+
+  if (timer.running) setWake(true);
+  renderTimer(); renderStats(); renderList();
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(()=>{});
+  }
+})();
+</script>
+</body>
+</html>
